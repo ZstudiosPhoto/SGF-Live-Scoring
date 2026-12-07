@@ -712,6 +712,7 @@
   .dt-val{display:flex;align-items:center;gap:8px;padding:0 12px 12px;font-size:0.78rem;font-weight:900;color:var(--text);}
   .dt-val input{width:64px;padding:7px 8px;border-radius:9px;border:1.5px solid var(--border);font-family:'Nunito',sans-serif;font-weight:900;font-size:0.9rem;text-align:center;}
   .dt-val span{font-size:0.68rem;font-weight:700;color:var(--muted);}
+  .dt-val select{padding:7px 8px;border-radius:9px;border:1.5px solid var(--border);font-family:'Nunito',sans-serif;font-weight:900;font-size:0.9rem;background:#fff;color:var(--text);}
   .dt-cap{margin:0 12px 10px;padding:9px 10px;border-radius:10px;background:#eef7ed;border:1px solid #cfe5cc;}
   .dt-capt{font-size:0.82rem;font-weight:800;margin-bottom:7px;}
   .dt-chip.dt-pig{border-color:#e7a3b6;}
@@ -5822,24 +5823,48 @@ function dotsPairings(o){
 }
 function dotsCanEdit(g){ return !window.isSpectator && (isAdmin || myGroup===null || myGroup===g); }
 
+// ── Starting hole ───────────────────────────────────────────────────────────────────
+// A foursome can go off any hole.  dots/{group}/start holds it; until then it is worked out
+// from the scores: the scored hole that follows the longest run of blank holes.
+function dotsValidHole(h){ const n=Number(h); return Number.isInteger(n)&&n>=1&&n<=18?n:null; }
+function dotsHoleAt(start,pos){ return ((start-1+pos)%18)+1; }
+function dotsPosOf(start,h){ return (h-start+18)%18; }
+function dotsDetectStart(has){
+  let best=1, bestGap=0;
+  for(let s=1;s<=18;s++){
+    if(!has(s)) continue;
+    let gap=0;
+    while(gap<17&&!has(dotsHoleAt(s,17-gap))) gap++;
+    if(gap>bestGap){ best=s; bestGap=gap; }
+  }
+  return best;
+}
+function dotsSegLabel(start,i){
+  const a=dotsHoleAt(start,i*6), b=dotsHoleAt(start,i*6+5);
+  return b>a?a+'&ndash;'+b:(a===18?'18':a+'&ndash;18')+', '+(b===1?'1':'1&ndash;'+b);
+}
+
 // ── Pure scoring engine (no DOM, no Firebase) ───────────────────────────────────────
-// o = { ids:[pid], hcp:{pid:n}, gross:(pid,h)=>n|null, pars:[18], si:[18], junk:{h:{pid:{..}}}, order:[pid] }
+// o = { ids:[pid], hcp:{pid:n}, gross:(pid,h)=>n|null, pars:[18], si:[18], junk:{h:{pid:{..}}}, order:[pid], start:1-18 }
+// R.holes is in PLAY order (starting hole first); R.through counts holes played, not the hole number.
 function dotsEngine(o){
   const ids=o.ids.map(Number), n=ids.length, V=(Number(o.value)>0?Number(o.value):DOT_VALUE);
   const R={mode:n===4?'teams':(n>=2?'skins':'off'), n, holes:[], bal:{}, teamDots:{}, persDots:{},
            persKinds:{}, through:0, carry:0, final:false, payments:[]};
   ids.forEach(id=>{ R.bal[id]=0; R.teamDots[id]=0; R.persDots[id]=0; R.persKinds[id]={birdie:0,closie:0,sandy:0,pwap:0}; });
+  R.start=dotsValidHole(o.start)||1;
   if(R.mode==='off') return R;
   const captain=R.mode==='teams'&&o.format==='captain';
   R.format=captain?'captain':'rotate'; R.value=V;
   const pairs=R.mode==='teams'&&!captain?dotsPairings(o.order.map(Number)):null;
   // Captain order = card order, starting with the tee-flip winner.
   const c0=ids.includes(Number(o.cap1))?ids.indexOf(Number(o.cap1)):0;
-  const capOf=h=>ids.at((c0+h-1)%ids.length);
+  const capOf=pos=>ids.at((c0+pos)%ids.length);
   const picks=o.picks||{};
   const junk=o.junk||{};
   let carry=0, stalled=false;
-  for(let h=1;h<=18;h++){
+  for(let pos=0;pos<18;pos++){
+    const h=dotsHoleAt(R.start,pos);
     const par=Number(o.pars[h-1])||4, si=Number(o.si[h-1])||h;
     const gross={}, net={}; let complete=true;
     ids.forEach(id=>{
@@ -5849,10 +5874,10 @@ function dotsEngine(o){
       net[id]=gross[id]-strokesOnHole(Math.min(Number(o.hcp[id])||0,18),si);
     });
     const row={h,par,si,gross,net,personal:[],carryIn:carry,result:null};
-    if(pairs) row.teams=pairs[Math.floor((h-1)/6)];
+    if(pairs) row.teams=pairs[Math.floor(pos/6)];
     let needPick=false;
     if(captain){
-      const cap=capOf(h), pk=picks[h], mate=Number(pk);
+      const cap=capOf(pos), pk=picks[h], mate=Number(pk);
       row.captain=cap;
       if(pk==='pig'){ row.pig=true; row.teams=[[cap],ids.filter(x=>x!==cap)]; }
       else if(ids.includes(mate)&&mate!==cap){ row.partner=mate; row.teams=[[cap,mate],ids.filter(x=>x!==cap&&x!==mate)]; }
@@ -5879,7 +5904,7 @@ function dotsEngine(o){
     // The team / skins side waits until every man in has a score — and so does every hole
     // after it, because the carry is not known yet.
     if(stalled||!complete||needPick){ stalled=true; row.result={type:'pending',needPick:needPick&&!R.holes.some(r=>r.result&&r.result.type==='pending')}; R.holes.push(row); continue; }
-    R.through=h;
+    R.through=pos+1;
     if(R.mode==='teams'&&row.pig){
       const [A,B]=row.teams, me=A[0];
       const lowA=net[me], lowB=Math.min(...B.map(i=>net[i]));
@@ -5948,9 +5973,21 @@ function dotsRun(g){
   const inP=dotsInPlayers(g), ids=inP.map(p=>p.id);
   const hcp={}; inP.forEach(p=>{ hcp[p.id]=parseInt(p.hcp)||0; });
   const c=dotsCfg(g);
+  const gross=(id,h)=>{ const v=scores[id]&&scores[id][h]; return (v===null||v===undefined)?null:v; };
+  let start=dotsValidHole(c.start);
+  if(!start){
+    start=dotsDetectStart(h=>ids.some(id=>gross(id,h)!==null));
+    // Remember it once two holes are complete: after all 18 are in, the scores can't show it.
+    let done=0, blank=0;
+    for(let h=1;h<=18;h++){ const n=ids.filter(id=>gross(id,h)!==null).length; if(n===ids.length) done++; if(!n) blank++; }
+    if(ids.length>=2&&done>=2&&blank&&db&&dotsCanEdit(g)){
+      if(!dotsData[g]) dotsData[g]={};
+      dotsData[g].start=start;
+      dotsWrite(g+'/start',start);
+    }
+  }
   return dotsEngine({ids, hcp, pars, si:strokeIndex, order:dotsOrder(g,ids), junk:c.junk||{},
-    format:c.fmt, value:c.value, cap1:c.cap1, picks:c.picks||{},
-    gross:(id,h)=>{ const v=scores[id]&&scores[id][h]; return (v===null||v===undefined)?null:v; }});
+    format:c.fmt, value:c.value, cap1:c.cap1, picks:c.picks||{}, start, gross});
 }
 
 // ── Actions ─────────────────────────────────────────────────────────────────────────
@@ -5974,11 +6011,11 @@ function dotsAllIn(g){
   buildDotsView();
   dotsWrite(g+'/in',obj); dotsWrite(g+'/order',null);
 }
-// Cycles who partners the first man on holes 1–6; the other two sixes follow from that.
+// Cycles who partners the first man on the first six holes; the other two sixes follow from that.
 function dotsSwapPartners(g){
   if(!dotsCanEdit(g)) return;
   const ids=dotsInPlayers(g).map(p=>p.id); if(ids.length!==4) return;
-  if(dotsRun(g).through>0) return;                   // partners are locked once hole 1 is in
+  if(dotsRun(g).through>0) return;                   // partners are locked once the first hole is in
   const o=dotsOrder(g,ids), first=o[0];
   const others=ids.filter(x=>x!==first);              // card order
   const mate=others[(others.indexOf(o[1])+1)%3];      // 1&2 -> 1&3 -> 1&4 -> 1&2 ...
@@ -5991,7 +6028,7 @@ function dotsSwapPartners(g){
 function dotsShuffleTeams(g){
   if(!dotsCanEdit(g)) return;
   const ids=dotsInPlayers(g).map(p=>p.id); if(ids.length!==4) return;
-  if(dotsRun(g).through>0) return;                   // partners are locked once hole 1 is in
+  if(dotsRun(g).through>0) return;                   // partners are locked once the first hole is in
   const ord=ids.slice();
   for(let i=ord.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [ord[i],ord[j]]=[ord[j],ord[i]]; }
   if(!dotsData[g]) dotsData[g]={};
@@ -6002,7 +6039,7 @@ function dotsShuffleTeams(g){
 function dotsRandomCaptain(g){
   if(!dotsCanEdit(g)) return;
   const ids=dotsInPlayers(g).map(p=>p.id); if(ids.length!==4) return;
-  if(dotsRun(g).through>0) return;                   // captain order is locked once hole 1 is in
+  if(dotsRun(g).through>0) return;                   // captain order is locked once the first hole is in
   dotsSetCap1(g, ids[Math.floor(Math.random()*ids.length)]);
 }
 // ── Tee toss: pick partners the old way — the first player tosses a tee twice ───────────────
@@ -6011,7 +6048,7 @@ const TEE_SVG='<svg class="tee-spin" viewBox="0 0 34 84" xmlns="http://www.w3.or
 function dotsTeeOpen(g){
   if(!dotsCanEdit(g)) return;
   const ids=dotsInPlayers(g).map(p=>p.id); if(ids.length!==4) return;
-  if(dotsRun(g).through>0) return;                   // partners are locked once hole 1 is in
+  if(dotsRun(g).through>0) return;                   // partners are locked once the first hole is in
   teeState={g, thrower:ids[0], pool:ids.slice(1), picks:[], angle:0, busy:false};
   teeRender();
 }
@@ -6064,12 +6101,13 @@ function teeRender(){
   const done=S.picks.length>=2;
   const cand=S.pool.filter(x=>!S.picks.includes(x));
   const th=esc(dotsName(S.thrower));
+  const start=dotsRun(S.g).start, seg=i=>dotsSegLabel(start,i);
   let h='<div class="tee-card"><div class="tee-h">&#127948; '+th+' tosses the tee<span id="tee-snd" onclick="teeSndToggle()" title="Sound on/off" style="float:right;cursor:pointer;font-size:1.1rem;">'+(teeSnd?'&#128266;':'&#128263;')+'</span></div>';
   if(!done){
     const ang=teeSeatAngles(cand.length);
     h+='<div class="tee-sub">'+(S.picks.length===0
-        ?'Toss 1 &mdash; who is '+th+'&rsquo;s partner for holes 1&ndash;6?'
-        :esc(dotsName(S.picks[0]))+' has holes 1&ndash;6. Toss 2 &mdash; partner for holes 7&ndash;12?')+'</div>'
+        ?'Toss 1 &mdash; who is '+th+'&rsquo;s partner for holes '+seg(0)+'?'
+        :esc(dotsName(S.picks[0]))+' has holes '+seg(0)+'. Toss 2 &mdash; partner for holes '+seg(1)+'?')+'</div>'
       +'<div class="tee-ring">'+cand.map((id,i)=>{const a=ang[i]*Math.PI/180;
         return '<div class="tee-seat" id="tee-seat-'+id+'" style="left:'+(50+36*Math.sin(a)).toFixed(1)+'%;top:'+(50-36*Math.cos(a)).toFixed(1)+'%">'+esc(dotsName(id))+'</div>';}).join('')
       +'<div class="tee-lift" id="tee-lift"><div class="tee-spin" id="tee-spin" style="transform:rotate('+S.angle+'deg)">'+TEE_SVG+'</div></div></div>'
@@ -6078,7 +6116,7 @@ function teeRender(){
     if(!S.fanfared){ S.fanfared=true; teeSoundDone(); }
     const last=cand[0], ord=[S.thrower,S.picks[0],S.picks[1],last], P=dotsPairings(ord);
     h+='<div class="tee-sub">Teams are set.</div><div class="tee-sum">'
-      +['1&ndash;6','7&ndash;12','13&ndash;18'].map((lab,i)=>'<div><span>Holes '+lab+'</span>'+dotsTeam(P[i][0])+' vs '+dotsTeam(P[i][1])+'</div>').join('')
+      +[0,1,2].map(seg).map((lab,i)=>'<div><span>Holes '+lab+'</span>'+dotsTeam(P[i][0])+' vs '+dotsTeam(P[i][1])+'</div>').join('')
       +'</div><div class="tee-btns"><button onclick="dotsTeeOpen('+S.g+')">&#128260; Start over</button><button class="go" onclick="teeApply()">Use these teams</button></div>';
   }
   ov.innerHTML=h+'</div>';
@@ -6142,6 +6180,12 @@ function dotsSetValue(g,el){
   if(!(v>0)){ el.value=dotsRun(g).value; return; }
   dotsSet(g,'value',v===DOT_VALUE?null:v);
 }
+function dotsSetStart(g,v){
+  const h=dotsValidHole(v); if(!h) return;
+  if(dotsRun(g).through>0&&!confirm('Holes are already scored. Change the starting hole anyway? Every hole is recalculated.')){ buildDotsView(); return; }
+  dotsView.hole=null;
+  dotsSet(g,'start',h);
+}
 function dotsSetCap1(g,pid){ if(dotsRun(g).through>0) return; dotsSet(g,'cap1',pid); }
 function dotsPick(g,h,pid){
   if(!dotsCanEdit(g)) return;
@@ -6154,9 +6198,10 @@ function dotsPick(g,h,pid){
   dotsWrite(g+'/picks/'+h,val);
 }
 function dotsGoHole(d){
-  const h=(dotsView.hole||1)+d;
-  if(h<1||h>18) return;
-  dotsView.hole=h; buildDotsView();
+  const start=dotsRun(dotsView.group).start;
+  const pos=dotsPosOf(start,dotsView.hole||start)+d;
+  if(pos<0||pos>17) return;
+  dotsView.hole=dotsHoleAt(start,pos); buildDotsView();
 }
 
 // ── Screen ──────────────────────────────────────────────────────────────────────────
@@ -6231,6 +6276,9 @@ function buildDotsView(){
         :R.mode==='skins'?R.n+' in: <b>net skins</b>, no teams. Max 18 pops.'
         :'Tap the players who are in. 4 = teams, 2&ndash;3 = skins.')+'</div>'
     +(R.mode==='teams'?'<div class="dt-fmt"><button class="'+(R.format==='rotate'?'on':'')+'"'+(canEdit?'':' disabled')+' onclick="dotsSetFormat('+g+',\'rotate\')">Rotate every 6</button><button class="'+(R.format==='captain'?'on':'')+'"'+(canEdit?'':' disabled')+' onclick="dotsSetFormat('+g+',\'captain\')">Captain</button></div>':'')
+    +'<div class="dt-val">Starting hole <select'+(canEdit?'':' disabled')+' onchange="dotsSetStart('+g+',this.value)">'
+      +Array.from({length:18},(_,i)=>'<option value="'+(i+1)+'"'+(i+1===R.start?' selected':'')+'>'+(i+1)+'</option>').join('')
+      +'</select> <span>where this foursome teed off</span></div>'
     +'<div class="dt-val">$ a dot <input type="text" inputmode="decimal" value="'+R.value+'"'+(canEdit?'':' disabled')+' onchange="dotsSetValue('+g+',this)"> <span>every dot, team and personal</span></div></div>';
   if(R.mode==='off'){ box.innerHTML=html+(canEdit?'':'<div class="skins-empty">Only this foursome can set up its Dots game.</div>'); return; }
   // Partners
@@ -6238,7 +6286,7 @@ function buildDotsView(){
     const inP=dotsInPlayers(g), cap1=R.holes[0].captain;
     const cards=inP.map((p,i)=>inP.at((inP.findIndex(x=>x.id===cap1)+i)%inP.length));
     html+='<div class="dt-card"><div class="dt-h">Captain</div>'
-      +'<div class="dt-mode" style="padding-top:0;">'+(R.through===0?'Who won the tee flip? That player is captain on hole 1; it then moves down the card one player a hole.':'Captain on hole 1: <b>'+esc(dotsName(cap1))+'</b>. It moves down the card one player a hole.')+'</div>'
+      +'<div class="dt-mode" style="padding-top:0;">'+(R.through===0?'Who won the tee flip? That player is captain on hole '+R.start+'; it then moves down the card one player a hole.':'Captain on hole '+R.start+': <b>'+esc(dotsName(cap1))+'</b>. It moves down the card one player a hole.')+'</div>'
       +(R.through===0?'<div class="dt-in">'+inP.map(p=>'<button class="dt-chip'+(p.id===cap1?' on':'')+'"'+(canEdit?'':' disabled')+' onclick="dotsSetCap1('+g+','+p.id+')">'+(p.id===cap1?'&#10003; ':'')+esc(hvNameOf(p))+'</button>').join('')+'</div>':'')
       +(canEdit&&R.through===0?'<div class="dt-btnrow"><button class="dt-btn" onclick="dotsRandomCaptain('+g+')">&#127922; Random first captain</button></div>':'')
       +'<div class="dt-seg"><span class="dt-sh">Order</span>'+cards.map(p=>esc(dotsName(p.id))).join(' &rarr; ')+' &rarr; &hellip;</div>'
@@ -6246,9 +6294,9 @@ function buildDotsView(){
   }
   if(R.mode==='teams'&&R.format!=='captain'){
     const ids=dotsInPlayers(g).map(p=>p.id), P=dotsPairings(dotsOrder(g,ids));
-    const curSeg=Math.floor(((dotsView.hole||Math.min(R.through+1,18))-1)/6);
+    const curSeg=Math.floor((dotsView.hole?dotsPosOf(R.start,dotsView.hole):Math.min(R.through,17))/6);
     html+='<div class="dt-card"><div class="dt-h">Partners</div>'
-      +['1&ndash;6','7&ndash;12','13&ndash;18'].map((lab,i)=>'<div class="dt-seg'+(i===curSeg?' cur':'')+'"><span class="dt-sh">Holes '+lab+'</span>'
+      +[0,1,2].map(i=>dotsSegLabel(R.start,i)).map((lab,i)=>'<div class="dt-seg'+(i===curSeg?' cur':'')+'"><span class="dt-sh">Holes '+lab+'</span>'
         +dotsTeam(P[i][0])+' <span class="dt-vs">vs</span> '+dotsTeam(P[i][1])+'</div>').join('')
       +(canEdit&&R.through===0?'<div class="dt-btnrow"><button class="dt-btn" onclick="dotsShuffleTeams('+g+')">&#127922; Random teams</button><button class="dt-btn" onclick="dotsSwapPartners('+g+')">&#128260; Change first-tee partners</button></div>':'')
       +(canEdit&&R.through===0?'<div class="dt-btnrow" style="padding-top:0;"><button class="dt-btn" onclick="dotsTeeOpen('+g+')">&#127948; Toss a tee to pick partners</button></div>':'')
@@ -6277,13 +6325,13 @@ function buildDotsView(){
   // Hole card — personal dots are tapped in here.
   if(dotsView.hole===null){
     const firstOpen=R.holes.find(r=>Object.values(r.gross).some(v=>v===null));
-    dotsView.hole=firstOpen?firstOpen.h:18;
+    dotsView.hole=firstOpen?firstOpen.h:R.holes[17].h;
   }
-  const h=dotsView.hole, row=R.holes[h-1], par=row.par;
+  const h=dotsView.hole, pos=dotsPosOf(R.start,h), row=R.holes[pos], par=row.par;
   html+='<div class="dt-card"><div class="dt-nav">'
-    +'<button onclick="dotsGoHole(-1)"'+(h<=1?' disabled':'')+'>&lsaquo; '+(h>1?h-1:'')+'</button>'
+    +'<button onclick="dotsGoHole(-1)"'+(pos<=0?' disabled':'')+'>&lsaquo; '+(pos>0?dotsHoleAt(R.start,pos-1):'')+'</button>'
     +'<div class="dt-hole">Hole '+h+'<small>Par '+par+' &middot; SI '+row.si+'</small></div>'
-    +'<button onclick="dotsGoHole(1)"'+(h>=18?' disabled':'')+'>'+(h<18?h+1:'')+' &rsaquo;</button></div>';
+    +'<button onclick="dotsGoHole(1)"'+(pos>=17?' disabled':'')+'>'+(pos<17?dotsHoleAt(R.start,pos+1):'')+' &rsaquo;</button></div>';
   const inPl=dotsInPlayers(g);
   if(row.captain){
     html+='<div class="dt-cap"><div class="dt-capt"><b>'+esc(dotsName(row.captain))+'</b> is captain'+(row.pig?' &mdash; pigging it alone (Low only, 2 dots each way)':row.partner?' &mdash; partner:':' &mdash; pick a partner, or pig it:')+'</div><div class="dt-in" style="padding:0;">'
@@ -6314,7 +6362,7 @@ function buildDotsView(){
       +(v===null?'<small class="wait">Score not entered yet</small>':'<small>Gross '+v+(nt!==v?' &middot; Net '+nt:'')+'</small>')+'</div>'+chips+'</div>';
   }).join('');
   html+='<div class="dt-res">'+(R.mode==='teams'&&row.teams?'<span style="color:#6a7a6a;">'+dotsTeam(row.teams[0])+(row.pig?' (pig)':'')+' vs '+dotsTeam(row.teams[1])+'</span><br>':'')
-    +dotsHoleText(R,row)+(row.result.type==='pending'&&h===R.through+1&&R.carry?' &middot; '+R.carry+' dot'+(R.carry>1?'s':'')+' riding':'')+dotsMath(R,row)+'</div>';
+    +dotsHoleText(R,row)+(row.result.type==='pending'&&pos===R.through&&R.carry?' &middot; '+R.carry+' dot'+(R.carry>1?'s':'')+' riding':'')+dotsMath(R,row)+'</div>';
   html+='<div class="dt-note" style="padding-top:8px;">Closie, Sandy and Pwap count only with a gross par or better (a struck-through button means the score doesn&rsquo;t qualify). Birdies are automatic.</div></div>';
   // Hole-by-hole log
   html+='<div class="dt-card"><div class="dt-h">Hole by hole<button class="dt-mtog'+(dotsView.math?' on':'')+'" onclick="dotsToggleMath()">'+(dotsView.math?'&#10003; Show the math':'Show the math')+'</button></div><div class="dt-log">'
