@@ -6312,7 +6312,7 @@ function buildDotsView(){
     +'<div class="dt-pay">'+(R.payments.length
       ?R.payments.map(p=>'<div>'+esc(dotsName(p.from))+' pays '+esc(dotsName(p.to))+' <b>$'+(p.amt%1?p.amt.toFixed(2):p.amt)+'</b></div>').join('')
       :'<div style="color:#8a9a8a;">Nobody owes anything yet.</div>')+'</div>'
-    +(R.final&&R.carry?'<div class="dt-note">'+R.carry+' dot'+(R.carry>1?'s':'')+' still tied after 18 &mdash; left on the table.</div>':'')
+    +(R.final&&R.carry?'<div class="dt-note">'+R.carry+' dot'+(R.carry>1?'s':'')+' still tied after the last hole &mdash; left on the table.</div>':'')
     +'</div>';
   // Total dots won per person
   {
