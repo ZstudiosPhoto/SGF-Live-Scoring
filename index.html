@@ -85,7 +85,9 @@
   .status-ok{background:#e6f7e5;color:#1e6b1e;}
   .status-err{background:#fde8e8;color:#c0392b;}
   .status-info{background:#e8f0fe;color:#1a3a8a;}
-  .join-body{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px 20px;}
+  .join-body{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding:24px 20px;overflow-y:auto;-webkit-overflow-scrolling:touch;}
+  .join-body>.join-card{margin:auto 0;flex-shrink:0;}
+  @media (max-height:700px){.join-body{padding:12px 14px 24px;}.join-body>.join-card{padding:18px 16px;}.join-sub{margin-bottom:12px;}}
   .join-card{background:var(--card-bg);border-radius:16px;padding:24px 20px;width:100%;max-width:380px;box-shadow:0 12px 40px rgba(0,0,0,0.3);border:1px solid rgba(58,170,53,0.25);}
   .join-title{font-family:'Bebas Neue',sans-serif;font-size:1.6rem;color:var(--sgf-green-dark);letter-spacing:1px;margin-bottom:4px;}
   .join-sub{font-size:0.82rem;color:var(--muted);margin-bottom:20px;font-weight:600;}
