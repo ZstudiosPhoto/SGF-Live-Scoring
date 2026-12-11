@@ -5282,6 +5282,15 @@ function scorePadKey(n){
 
 function scorePadBackspace(){
   if(padTimer){clearTimeout(padTimer);padTimer=null;}
+  // Same behaviour as the Clear key in Hole view: DEL on a saved score (not being retyped)
+  // asks to clear it right away; DEL while typing just erases the digit.
+  const ex=scores[padPid]&&scores[padPid][padHole]!=null?scores[padPid][padHole]:null;
+  if(ex!==null&&(padReplaceNext||padEntry==='')){
+    if(confirmScoreChange(padPid,padHole,null)) saveScore(padPid,padHole,null);
+    padEntry='';padReplaceNext=false;
+    updatePadUI();
+    return;
+  }
   padReplaceNext=false;
   padEntry=padEntry.slice(0,-1);
   updatePadUI();
